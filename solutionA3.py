@@ -158,4 +158,11 @@ class CRSproblem(search.Problem):
 
     def h(self, node):
         """descrever a heuristica"""
-        pass
+        h = 0
+        state = node.state
+        for i in range(state.lenght()):
+            if state[i] == (-1, -1):
+                p = self.tasks[i][1]
+                w = self.tasks[i][3]
+                h += p*w
+        return h
