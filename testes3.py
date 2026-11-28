@@ -1,12 +1,13 @@
 import time, search
-from solutionCopy import CRSproblem
+from solutionA3 import CRSproblem
 
 
 exemplos = {"ex1.dat": 20, "ex2.dat": 21, "ex3.dat": 29, "ex4.dat": 28, "ex6.dat": 59} #
 algoritmos =[search.uniform_cost_search,
+             search.astar_search,
             search.uniform_cost_tree_search,
-            search.breadth_first_graph_search,
-            search.depth_first_graph_search ] #search.breadth_first_tree_search, search.iterative_deepening_search,
+            search.astar_tree_search,
+            search.iterative_deepening_astar_search ] 
 
 for alg in algoritmos:
     print()

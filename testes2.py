@@ -1,5 +1,5 @@
 import search
-from solutionCopy import CRSproblem
+from solutionA3 import CRSproblem
 
 def carregar(nome):
     p = CRSproblem()
@@ -13,10 +13,9 @@ search.compare_searchers(
     problems=problemas,
     header=["Algoritmo", "ex1", "ex2", "ex3", "ex4"],
     searchers=[
-        search.breadth_first_tree_search,
-        search.breadth_first_graph_search,
-        search.depth_first_graph_search,
         search.uniform_cost_search,
-        search.iterative_deepening_search,
+        search.astar_search,
+        search.astar_tree_search,
+        search.iterative_deepening_astar_search
     ],
 )

@@ -95,7 +95,7 @@ class CRSproblem(search.Problem):
     def solve(self):
         """Calls the uninformed search algorithm chosen.
         Returns a solution using the specified format"""
-        node = search.uniform_cost_search(self)
+        node = search.astar_search(self)
         if node is None:
             raise ValueError("não foi encontrada uma solução")
         for s in node.state:
@@ -156,13 +156,86 @@ class CRSproblem(search.Problem):
         self.initial = ((-1, -1),)*self.N
         self.tasks = tasks
 
+    def cost(self, sol):
+        """Compute cost of solution sol."""
+        total = 0
+        for index, (arrival, processing, _size, weight) in enumerate(self.tasks):
+            start_time, _start_core = sol[index]
+            completion = start_time + processing
+            total += weight * (completion - arrival)
+        return total
+
+    def check(self, sol):
+        """Checks if solution sol satisfies problem constraints."""
+        if not isinstance(sol, (list, tuple)) or len(sol) != self.N:
+            return False
+
+        for index, placement in enumerate(sol):
+            if not isinstance(placement, (list, tuple)) or len(placement) != 2:
+                return False
+
+            start_time, start_core = placement
+            if not isinstance(start_time, int) or not isinstance(start_core, int):
+                return False
+
+            arrival, processing, size, _weight = self.tasks[index]
+            if start_time < arrival or start_core < 0 or start_core + size > self.S:
+                return False
+
+            for previous in range(index):
+                previous_time, previous_core = sol[previous]
+                _arrival, previous_processing, previous_size, _weight = self.tasks[previous]
+
+                times_overlap = (
+                    start_time < previous_time + previous_processing
+                    and previous_time < start_time + processing
+                )
+                cores_overlap = (
+                    start_core < previous_core + previous_size
+                    and previous_core < start_core + size
+                )
+                if times_overlap and cores_overlap:
+                    return False
+
     def h(self, node):
-        """descrever a heuristica"""
+        """Returns the heuristic value for node"""
         h = 0
         state = node.state
-        for i in range(state.lenght()):
+        endTimes = self.availableTimes(state)
+        endCores = self.availableCores(state)
+        for i in range(len(state)):
             if state[i] == (-1, -1):
-                p = self.tasks[i][1]
-                w = self.tasks[i][3]
-                h += p*w
+                a, p, s, w = self.tasks[i]
+                u = a
+                cabe = False
+                while not cabe:
+                    for v in endCores:
+                        if v + s > self.S: break
+                        if self.actionCabe(state, i, u, v):
+                            cabe = True
+                            break
+                    if not cabe:
+                        for j in endTimes:
+                            if u < j:
+                                u = j
+                                break
+                h += w * (u + p - a)
         return h
+
+    def availableTimes(self, state):
+        endTimes = set()
+        for i in range(len(state)):
+            if state[i] != (-1,-1):
+                u = state[i][0]
+                p = self.tasks[i][1]
+                endTimes.add(u + p)
+        return sorted(endTimes)
+
+    def availableCores(self, state):
+        endCores = {0}
+        for i in range(len(state)):
+            if state[i] != (-1,-1):
+                v = state[i][1]
+                s = self.tasks[i][2]
+                endCores.add(v + s)
+        return sorted(endCores)
