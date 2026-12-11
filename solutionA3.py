@@ -29,7 +29,9 @@ class CRSproblem(search.Problem):
                 
                 if( u<uj+pj and uj < u + p and v < vj + sj and vj < v + s):
                     return False
-        return True    
+        return True
+
+  
 
     def actions(self, state):
         actions = []
@@ -196,8 +198,41 @@ class CRSproblem(search.Problem):
                 )
                 if times_overlap and cores_overlap:
                     return False
+        return True
 
-    def h(self, node):
+    #Daniel Heuristic
+    def h_dani(self,node):
+
+        state = node.state
+        queue = []
+        others = 0
+        for i in range(self.N):
+            if state[i] != (-1, -1):
+                continue
+            a,p,s,w = self.tasks[i]
+            if s > self.S/2:
+                queue.append((a, p, w))
+            else:
+                others +=w*p
+
+        if not queue:
+            return others
+
+        h1_queue = sum(w*p for a,p,w in queue)
+
+        queue.sort(key=lambda x: x[2]/x[1], reverse = True)
+        t=min(a for a, p, w in queue)
+        line = 0
+        for a, p, w in queue:
+            t =t+p
+            line+=w*(t-a)
+
+        h = others+max(h1_queue,line)
+        return h
+
+    
+    """Mati heuristic"""
+    def h_mati(self, node):
         """Returns the heuristic value for node"""
         h = 0
         state = node.state
@@ -221,6 +256,9 @@ class CRSproblem(search.Problem):
                                 break
                 h += w * (u + p - a)
         return h
+
+    def h(self,node):
+        return max(self.h_mati(node),self.h_dani(node))
 
     def availableTimes(self, state):
         endTimes = set()
