@@ -34,9 +34,6 @@ class CRSproblem(search.Problem):
         return True
 
     def actions(self, state):
-        return self._acoes(state, extra=False)
-
-    def _acoes(self, state, extra):
         actions = []
         agendadas = sorted(
             (v, v + s, u, u + p)
@@ -59,14 +56,10 @@ class CRSproblem(search.Problem):
                     if u < fim and inicio < fim_tarefa:
                         if esquerda - v >= s:
                             actions.append((i, u, v))
-                            if extra and esquerda - s != v:
-                                actions.append((i, u, esquerda - s))
                         if direita > v:
                             v = direita
                 if self.S - v >= s:
                     actions.append((i, u, v))
-                    if extra and agendadas and self.S - s != v:
-                        actions.append((i, u, self.S - s))
                 if len(actions) > antes:
                     break
 
@@ -129,45 +122,14 @@ class CRSproblem(search.Problem):
                 teto, melhor = custo, estado
         return melhor, teto
 
-    def _melhorar_plano(self, plano, teto):
-        """Try to improve the initial schedule using a limited frontier."""
-        fronteira = [(self.initial, 0)]
-        vistos = set()
-        for profundidade in range(self.N):
-            candidatos = []
-            for estado, custo in fronteira:
-                for i, u, v in self._acoes(estado, extra=True):
-                    filho = self.result(estado, (i, u, v))
-                    if filho in vistos:
-                        continue
-                    vistos.add(filho)
-                    a, p, _, w = self.tasks[i]
-                    g = custo + w * (u + p - a)
-                    f = g + self._estimativa(filho)
-                    if f >= teto:
-                        continue
-                    if profundidade + 1 == self.N:
-                        plano, teto = filho, g
-                    else:
-                        candidatos.append((f, g, filho))
-            if not candidatos:
-                break
-            candidatos.sort(key=lambda item: (item[0], item[1]))
-            fronteira = [(estado, g) for _, g, estado in candidatos[:24]]
-        return plano, teto
-
     def solve(self):
         """Call A* to find a schedule cheaper than the initial one."""
         self._hcache.clear()
         plano, teto = self._plano_inicial()
-        if self._estimativa(self.initial) < teto:
-            plano, teto = self._melhorar_plano(plano, teto)
-        self._hcache.clear()
         self._teto = teto
         self._gerados = {self.initial}
         try:
-            astar = getattr(search, "astar_tree_search", search.astar_search)
-            node = astar(self)
+            node = search.astar_search(self)
         finally:
             self._teto = None
             self._gerados.clear()
