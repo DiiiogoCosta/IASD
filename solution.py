@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 import search
 
 class CRSproblem(search.Problem):
@@ -19,70 +21,80 @@ class CRSproblem(search.Problem):
         except IndexError as exc:
             raise IndexError("i da ação deve estar dentro do tamanho do state") from exc
         return tuple(new_state_list)
-    
-    def actionCabe(self, state, i,u,v):
+
+    def actionCabe(self, state, i, u, v):
         a, p, s, w = self.tasks[i]
         for j in range(self.N):
             if state[j] != (-1, -1):
-                uj,vj = state[j]
-                pj,sj = self.tasks[j][1], self.tasks[j][2]
-                
-                if( u<uj+pj and uj < u + p and v < vj + sj and vj < v + s):
+                uj, vj = state[j]
+                pj, sj = self.tasks[j][1], self.tasks[j][2]
+
+                if u < uj + pj and uj < u + p and v < vj + sj and vj < v + s:
                     return False
-        return True    
+        return True
 
     def actions(self, state):
+        return self._acoes(state, extra=False)
+
+    def _acoes(self, state, extra):
         actions = []
-        agendadas = [
-            (j, state[j][0], state[j][1])
-            for j in range(self.N)
-            if state[j] != (-1, -1)
-        ]
+        agendadas = sorted(
+            (v, v + s, u, u + p)
+            for (u, v), (_, p, s, _) in zip(state, self.tasks)
+            if u >= 0
+        )
+        fins = sorted({fim for _, _, _, fim in agendadas})
         tarefas_iguais = set()
 
-        for i in range(self.N):
-            if state[i] != (-1, -1):
-                continue
-
-            a, p, s, w = self.tasks[i]
-            tarefa = (a, p, s, w)
-            if tarefa in tarefas_iguais:
+        for i, tarefa in enumerate(self.tasks):
+            if state[i] != (-1, -1) or tarefa in tarefas_iguais:
                 continue
             tarefas_iguais.add(tarefa)
+            a, p, s, _ = tarefa
+            for u in [a] + [fim for fim in fins if fim > a]:
+                v = 0
+                fim_tarefa = u + p
+                antes = len(actions)
+                for esquerda, direita, inicio, fim in agendadas:
+                    if u < fim and inicio < fim_tarefa:
+                        if esquerda - v >= s:
+                            actions.append((i, u, v))
+                            if extra and esquerda - s != v:
+                                actions.append((i, u, esquerda - s))
+                        if direita > v:
+                            v = direita
+                if self.S - v >= s:
+                    actions.append((i, u, v))
+                    if extra and agendadas and self.S - s != v:
+                        actions.append((i, u, self.S - s))
+                if len(actions) > antes:
+                    break
 
-            tempos = {a}
-            for j, uj, vj in agendadas:
-                fim = uj + self.tasks[j][1]
-                if fim >= a:
-                    tempos.add(fim)
+        teto = getattr(self, "_teto", None)
+        if teto is None:
+            return actions
 
-            for u in sorted(tempos):
-                ativas = [
-                    (vj, vj + self.tasks[j][2])
-                    for j, uj, vj in agendadas
-                    if u < uj + self.tasks[j][1] and uj < u + p
-                ]
-                cores = {0}
-                for inicio, fim in ativas:
-                    cores.add(fim)
-
-                acoes_u = []
-                for v in sorted(cores):
-                    if v + s > self.S:
-                        continue
-                    if all(v + s <= inicio or fim <= v for inicio, fim in ativas):
-                        acoes_u.append((i, u, v))
-
-                if acoes_u:
-                    actions.extend(acoes_u)
-                    break   # só o primeiro instante em que a tarefa cabe
-
-        return actions
+        custo_estado = sum(
+            w * (u + p - a)
+            for (u, _), (a, p, _, w) in zip(state, self.tasks)
+            if u >= 0
+        )
+        acoes_validas = []
+        for acao in actions:
+            filho = self.result(state, acao)
+            if filho in self._gerados:
+                continue
+            self._gerados.add(filho)
+            custo = self.path_cost(custo_estado, state, acao, filho)
+            if custo < teto and custo + self._estimativa(filho) < teto:
+                acoes_validas.append(acao)
+        return acoes_validas
 
     def goal_test(self, state):
         """Returns True if the state is a goal"""
         for s in state:
-            if s == (-1, -1): return False
+            if s == (-1, -1):
+                return False
         return True
 
     def path_cost(self, c, state1, action, state2):
@@ -92,17 +104,94 @@ class CRSproblem(search.Problem):
         a, p, _, w = self.tasks[i]
         return c + w * (u + p - a)
 
-    def solve(self):
-        """Calls the uninformed search algorithm chosen.
-        Returns a solution using the specified format"""
-        node = search.uniform_cost_search(self)
-        if node is None:
-            raise ValueError("não foi encontrada uma solução")
-        for s in node.state:
-            if s == (-1, -1):
-                raise ValueError("solução tem que estar toda preenchida com (u, v), u, v >= 0")
-        return list(node.state)
+    def _plano_inicial(self):
+        """Build feasible schedules using different task orders."""
+        regras = (
+            lambda a, p, s, w, u, v: (u, -w, -s, v),
+            lambda a, p, s, w, u, v: (u + p, -w, -s, v),
+            lambda a, p, s, w, u, v: (-w, u, -s, v),
+            lambda a, p, s, w, u, v: (-Fraction(w, p), u, -s, v),
+            lambda a, p, s, w, u, v: (-s, u, -w, v),
+            lambda a, p, s, w, u, v: (w * (u + p - a), -s, v),
+        )
+        melhor = None
+        teto = None
+        for regra in regras:
+            estado = self.initial
+            while not self.goal_test(estado):
+                acao = min(
+                    self.actions(estado),
+                    key=lambda x: regra(*self.tasks[x[0]], x[1], x[2]),
+                )
+                estado = self.result(estado, acao)
+            custo = self.cost(estado)
+            if teto is None or custo < teto:
+                teto, melhor = custo, estado
+        return melhor, teto
 
+    def _melhorar_plano(self, plano, teto):
+        """Try to improve the initial schedule using a limited frontier."""
+        fronteira = [(self.initial, 0)]
+        vistos = set()
+        for profundidade in range(self.N):
+            candidatos = []
+            for estado, custo in fronteira:
+                for i, u, v in self._acoes(estado, extra=True):
+                    filho = self.result(estado, (i, u, v))
+                    if filho in vistos:
+                        continue
+                    vistos.add(filho)
+                    a, p, _, w = self.tasks[i]
+                    g = custo + w * (u + p - a)
+                    f = g + self._estimativa(filho)
+                    if f >= teto:
+                        continue
+                    if profundidade + 1 == self.N:
+                        plano, teto = filho, g
+                    else:
+                        candidatos.append((f, g, filho))
+            if not candidatos:
+                break
+            candidatos.sort(key=lambda item: (item[0], item[1]))
+            fronteira = [(estado, g) for _, g, estado in candidatos[:24]]
+        return plano, teto
+
+    def solve(self):
+        """Call A* to find a schedule cheaper than the initial one."""
+        self._hcache.clear()
+        plano, teto = self._plano_inicial()
+        if self._estimativa(self.initial) < teto:
+            plano, teto = self._melhorar_plano(plano, teto)
+        self._hcache.clear()
+        self._teto = teto
+        self._gerados = {self.initial}
+        try:
+            astar = getattr(search, "astar_tree_search", search.astar_search)
+            node = astar(self)
+        finally:
+            self._teto = None
+            self._gerados.clear()
+        return self._trocar_tarefas(list(plano if node is None else node.state))
+
+    def _trocar_tarefas(self, plano):
+        """Reassign tasks of equal duration and size to compatible slots."""
+        grupos = {}
+        for i, (_, p, s, _) in enumerate(self.tasks):
+            grupos.setdefault((p, s), []).append(i)
+
+        novo = plano.copy()
+        for grupo in grupos.values():
+            if len(grupo) < 2:
+                continue
+            restantes = set(grupo)
+            for u, v in sorted(plano[i] for i in grupo):
+                i = max(
+                    (j for j in restantes if self.tasks[j][0] <= u),
+                    key=lambda j: (self.tasks[j][3], -j),
+                )
+                novo[i] = (u, v)
+                restantes.remove(i)
+        return novo if self.cost(novo) < self.cost(plano) else plano
 
     def load(self, fh):
         """Loads a problem from the opened file object fh."""
@@ -155,6 +244,31 @@ class CRSproblem(search.Problem):
         self.N = task_count
         self.initial = ((-1, -1),)*self.N
         self.tasks = tasks
+        self._hcache = {}
+        self._pares_incompativeis = [
+            (i, j)
+            for i, (_, _, si, _) in enumerate(tasks)
+            for j in range(i)
+            if si + tasks[j][2] > cores
+        ]
+        self._ordem_peso = [0] * task_count
+        ordem = sorted(
+            range(task_count),
+            key=lambda i: Fraction(tasks[i][3], tasks[i][1]),
+            reverse=True,
+        )
+        for posicao, i in enumerate(ordem):
+            self._ordem_peso[i] = posicao
+        self._ordem_fila = sorted(
+            (i for i, (_, _, s, _) in enumerate(tasks) if 2 * s > cores),
+            key=lambda i: Fraction(tasks[i][3], tasks[i][1]),
+            reverse=True,
+        )
+        self._ordem_area = sorted(
+            range(task_count),
+            key=lambda i: Fraction(tasks[i][3], tasks[i][1] * tasks[i][2]),
+            reverse=True,
+        )
 
     def cost(self, sol):
         """Compute cost of solution sol."""
@@ -165,36 +279,110 @@ class CRSproblem(search.Problem):
             total += weight * (completion - arrival)
         return total
 
-    def check(self, sol):
-        """Checks if solution sol satisfies problem constraints."""
-        if not isinstance(sol, (list, tuple)) or len(sol) != self.N:
-            return False
+    def h(self, node):
+        """Estimate the remaining weighted flow time.
 
-        for index, placement in enumerate(sol):
-            if not isinstance(placement, (list, tuple)) or len(placement) != 2:
-                return False
+        Use the earliest feasible starts, serial queues of incompatible
+        tasks, disjoint pairs, and the total core capacity. Keep the
+        largest lower bound in the cache for each state.
+        """
+        return self._estimativa(node.state)
 
-            start_time, start_core = placement
-            if not isinstance(start_time, int) or not isinstance(start_core, int):
-                return False
+    def _estimativa(self, estado):
+        valor = self._hcache.get(estado)
+        if valor is not None:
+            return valor
 
-            arrival, processing, size, _weight = self.tasks[index]
-            if start_time < arrival or start_core < 0 or start_core + size > self.S:
-                return False
+        ocupadas = sorted(
+            (v, v + s, u, u + p)
+            for (u, v), (_, p, s, _) in zip(estado, self.tasks)
+            if u >= 0
+        )
+        fins = sorted({fim for _, _, _, fim in ocupadas})
+        inicios_por_tipo = {}
+        inicios = {}
+        base = base_grandes = 0
+        for i, (a, p, s, w) in enumerate(self.tasks):
+            if estado[i][0] >= 0:
+                continue
+            tipo = (a, p, s)
+            if tipo not in inicios_por_tipo:
+                for t in [a] + [fim for fim in fins if fim > a]:
+                    v = 0
+                    fim_tarefa = t + p
+                    for esquerda, direita, inicio, fim in ocupadas:
+                        if t < fim and inicio < fim_tarefa:
+                            if v + s <= esquerda:
+                                break
+                            if direita > v:
+                                v = direita
+                    if v + s <= self.S:
+                        inicios_por_tipo[tipo] = t
+                        break
+            u = inicios[i] = inicios_por_tipo[tipo]
+            custo = w * (u + p - a)
+            base += custo
+            if 2 * s > self.S:
+                base_grandes += custo
 
-            for previous in range(index):
-                previous_time, previous_core = sol[previous]
-                _arrival, previous_processing, previous_size, _weight = self.tasks[previous]
+        grandes = [i for i in self._ordem_fila if i in inicios]
+        fila = base
+        if grandes:
+            t = min(inicios[i] for i in grandes)
+            custo_fila = 0
+            for i in grandes:
+                a, p, _, w = self.tasks[i]
+                t += p
+                custo_fila += w * (t - a)
+            fila += max(0, custo_fila - base_grandes)
 
-                times_overlap = (
-                    start_time < previous_time + previous_processing
-                    and previous_time < start_time + processing
-                )
-                cores_overlap = (
-                    start_core < previous_core + previous_size
-                    and previous_core < start_core + size
-                )
-                if times_overlap and cores_overlap:
-                    return False
+        valor = fila
+        if inicios:
+            t = min(inicios.values())
+            area = numerador = 0
+            for i in self._ordem_area:
+                if i in inicios:
+                    a, p, s, w = self.tasks[i]
+                    area += p * s
+                    numerador += w * (self.S * (t - a) + area)
+            valor = max(valor, -(-numerador // self.S))
 
-        return True
+        ganhos = []
+        for i, j in self._pares_incompativeis:
+            if i not in inicios or j not in inicios:
+                continue
+            ui, uj = inicios[i], inicios[j]
+            _, pi, _, wi = self.tasks[i]
+            _, pj, _, wj = self.tasks[j]
+            if ui + pi > uj and uj + pj > ui:
+                ganho = min(wj * (ui + pi - uj), wi * (uj + pj - ui))
+                ganhos.append((ganho, i, j))
+        usados = set()
+        limite_pares = base
+        for ganho, i, j in sorted(ganhos, reverse=True):
+            if i not in usados and j not in usados:
+                limite_pares += ganho
+                usados.update((i, j))
+        valor = max(valor, limite_pares)
+
+        for i in inicios:
+            a, p, s, w = self.tasks[i]
+            if 2 * s > self.S:
+                continue
+            fila_mista = [
+                j for j in grandes if s + self.tasks[j][2] > self.S
+            ]
+            if not fila_mista:
+                continue
+            fila_mista.append(i)
+            fila_mista.sort(key=self._ordem_peso.__getitem__)
+            t = min(inicios[j] for j in fila_mista)
+            ganho_fila = 0
+            for j in fila_mista:
+                aj, pj, _, wj = self.tasks[j]
+                t += pj
+                ganho_fila += wj * (t - inicios[j] - pj)
+            valor = max(valor, base + ganho_fila)
+
+        self._hcache[estado] = valor
+        return valor
